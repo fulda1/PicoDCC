@@ -1,7 +1,8 @@
 # PicoDCC
 Minimalistic throttle fith minimalistic DCC command station or XpressNet interface
 
-It is configured in software, software is compiled and managed as Arduino code using [CH32 core](https://github.com/openwch/arduino_core_ch32)..
+It is configured in software, software is compiled and managed as Arduino code using [CH32 core](https://github.com/openwch/arduino_core_ch32).
+
 Two variants of hardware exist:
 * Direct DCC - acting as basic DCC command station with minimalistic booster, it can be extended by another booster like Fremo Spax (recommended)
 * XpressNet - acting as XpressNet throttle and need regular XpressNet command station
