@@ -1,5 +1,16 @@
 # PicoDCC
 Minimalistic throttle fith minimalistic DCC command station or XpressNet interface
 
+It is configured in software, software is compiled and managed as Arduino code.
+Two variants of hardware exist:
+* Direct DCC - acting as basic DCC command station with minimalistic booster, it can be extended by another booster like Fremo Spax (recommended)
+* XpressNet - acting as XpressNet throttle and need regular XpressNet command station
+
+For each is exist 3 variants of software
+* Buttons - two push buttons for each turnout. State is transmitted as long as button is pressed.
+* Toggle - one button for one turnout. Each press change between straight and diverge. State is transmitted as long as button is pressed.
+* Switch - one switch per turnout. Closed switch mean straight position, open switch mean diverge direction. State is transmitted for time period defined in code
+
+_Note:_ XpressNet version not finished yet. 
 
 ![some photo](/hardware/PicoDCC.jpg "PicoDCC photo")
