@@ -14,4 +14,8 @@ For each is exist 3 variants of software
 
 _Note:_ XpressNet version not finished yet. 
 
-![some photo](/hardware/PicoDCC.jpg "PicoDCC photo")
+PicoDCC soldered as DCC command station:
+![PicoDCC](/hardware/PicoDCC.jpg "PicoDCC photo")
+
+PicoTCO soldered as XpressNet throttle:
+![PicoTCO](/hardware/PicoTCO.jpg "PicoTCO photo")
