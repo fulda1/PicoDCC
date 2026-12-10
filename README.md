@@ -12,7 +12,9 @@ For each is exist 3 variants of software
 * Toggle - one button for one turnout. Each press change between straight and diverge. State is transmitted as long as button is pressed.
 * Switch - one switch per turnout. Closed switch mean straight position, open switch mean diverge direction. State is transmitted for time period defined in code
 
-_Note:_ XpressNet version not finished yet. 
+_Note:_ XpressNet version not finished yet. Just "button" version as beta.
+
+Direct DCC version is called "PicoDCC", XpressNet version is called "PicoTCO"
 
 PicoDCC soldered as DCC command station:
 ![PicoDCC](/hardware/PicoDCC.jpg "PicoDCC photo")
