@@ -40,7 +40,7 @@
 HardwareTimer myTimer(TIM1);                                                  // define object, to present we occupy Timer 2
 #else
  error, not defined yet
- //C:\Users\Jindra\AppData\Local\Arduino15\packages\WCH\hardware\ch32v\1.0.4\variants\CH32V00x\CH32V003F4\variant_CH32V003F4.h
+ //C:\Users\*\AppData\Local\Arduino15\packages\WCH\hardware\ch32v\*\variants\CH32V00x\CH32V003F4\variant_CH32V003F4.h
 #endif
 
 // Config section
