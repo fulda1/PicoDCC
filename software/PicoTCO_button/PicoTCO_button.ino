@@ -1,11 +1,11 @@
-/* PicoDCC
-  This is minimalist "command station" designed for geeks running small layouts like Inglenook or module station with theoretical standalone run.
+/* PicoTCO
+  This is minimalist "throttle" designed for geeks running small layouts like Inglenook or module station with theoretical standalone run.
   It can control up to 32 accessory and one locomotive.
   It have not any configuration possibility, it is expected, all configuration is done as part of compilation.
   See "Config section" bellow
 
   Positions 1 to 32 are dedicated for accessory outputs.
-  position 33 (30 + 3) is dedicated for Direction switch (switch, not button) of controlled locomotive
+  position 33 (30+3) is dedicated for Direction switch (switch, not button) of controlled locomotive
   position 34 (30+4) is dedicated for function F0 (lights) of controlled locomotive (switch closed = lights on)
   position 35 (30+5) is dedicated for function F1 of controlled locomotive (switch closed = function active)
   position 36 (30+6) is dedicated for function F2 of controlled locomotive (switch closed = function active)
@@ -40,7 +40,7 @@
 HardwareTimer myTimer(TIM1);                                                  // define object, to present we occupy Timer 2
 #else
  error, not defined yet
- //C:\Users\Jindra\AppData\Local\Arduino15\packages\WCH\hardware\ch32v\1.0.4\variants\CH32V00x\CH32V003F4\variant_CH32V003F4.h
+ //C:\Users\*\AppData\Local\Arduino15\packages\WCH\hardware\ch32v\*\variants\CH32V00x\CH32V003F4\variant_CH32V003F4.h
 #endif
 
 // Config section
@@ -80,37 +80,37 @@ PD0 - Reset
 #define DCC_PIN PA1
 #define POT_IN_PIN PA2
 
-typedef struct    // we are on 32 bit processor, it is effective to have one 32 bit data for packet
-{
-    union
-    {
-        uint32_t Packet;
-        uint8_t  DCCbytes[4];
-    };
-} DATA32;
-
-DATA32 DCCcurrent;    // data used in interrupt
-uint8_t DCCcurrentPacketLength; // length of packet in interrupt
-DATA32 DCCSend;       // data used in main
-uint8_t DCCsendLength; // length of data to be send
-uint8_t DCCcurrentPtr; // pointer to actual byte
-uint8_t DCCPulsePol;  // only last bit represent pulse polarity, but declared as number to allow assign to port
-uint8_t DCCIntState = 0;  // interrupt state machine
-bool DCCbitZero;      // indicate, that bit have value zero
-bool DCCbitZero2;    // same indicate for 2nd half
-uint8_t DCCcurrentCount; // counter used in interrupt
+// call bytes:      (P = parity, number of 1 is even / paired)
+// Normal inquiry   P10AAAAA (throttle can transmitt data when see it)                    | 11000101 = address 5 | 1 = 01000001 | 2 = 01000010 | 3 = 11000011
+// Request ack      P00AAAAA (throttle must reply with ACK message -> 00100000 00100000)  | 00000101 = address 5 | 1 = 10000001 | 2 = 10000010 | 3 = 00000011
+// Unicast data     P11AAAAA (command station sending data to throttle (answer))          | 01100101 = address 5 | 1 = 11100001 | 2 = 11100010 | 3 = 01100011
+// Broadcast data   P1100000 (01100000 - same as previous, data for all)
+// Accessory bcast  P0100000 (10100000 - followed by info about outputs change)
+#define BROADCAST 0b01100000
+#define ACCBCAST  0b10100000
+#define MY_ADR    0b01100101
+#define MY_TXADR  0b11000101
+#define MY_ACKADR 0b00000101
 
 uint8_t KeyCount[36]; // counter for debounce of each key
 bool KeyStat[36];     // actual key status (true = pressed)
 
-uint8_t DCCPacketState = 0;   // state machine for packet organizer
-uint8_t DCCPacketCount = 0;   // loop for count of keys in keyboard array
-
+uint16_t txBuffer[15];  // 9bit -> uint16
+uint8_t TXBUFF[15];
+uint8_t RXBUFF[17];
+bool RCVING = false;
+bool NEW_MSG = false;
+uint8_t RX_LEN;
+uint8_t RX_XOR;
+uint8_t TXLEN;
+uint8_t LastSpD;
+uint8_t LastFnc;
 
 // Initialize input / output pins
 void InitPins()
 {
-    pinMode(PA1, OUTPUT);   // DCC out
+    pinMode(PA1, OUTPUT);   // XpressNet Rx/Tx
+    GPIOA->OUTDR = 0x00;        // set RX/TX to RX mode
 
     pinMode(PD0, OUTPUT);   // OUT1
     pinMode(PC1, OUTPUT);   // OUT2
@@ -131,23 +131,161 @@ void InitPins()
 
 }
 
-// Timer1 period: 58 us means one tick for bit value 1, two ticks for bit value 0
-void TIM1_Init( void )
+// Interrupt functions must have "C" linkage!!!
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void USART1_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void USART1_IRQHandler(void)
 {
-    //myTimer.setup(TIM1);
-    myTimer.setOverflow(58, MICROSEC_FORMAT); // 58 microsecond reset rate used for DCC signal
+    if (USART_GetITStatus(USART1, USART_IT_ERR) == SET) {USART_ReceiveData(USART1);}       // remove error + data
+    if (USART_GetITStatus(
+            USART1,
+            USART_IT_RXNE) != RESET)
+    {
+        // Read received data word (note - 9 bits)
+        uint16_t received = USART_ReceiveData(USART1);
+        uint8_t received8 = received & 0xFF;      // 8 bit version for easier manipulation
+        // Check for bit 9 -> call byte
+        if (received & 0x0100)
+        {
+          RCVING = false;   // cancel ongoing receiving (if any)
+          RX_LEN = 0;       // reset receiving buffer
+          if (received8 == BROADCAST) {ReceiveThis();}  // broadcast is OK, will receive
+          if (received8 == ACCBCAST) {ReceiveThis();}   // accessorry broadcast is OK, will receive
+          if (received8 == MY_ADR) {ReceiveThis();}     // unicast for me is OK, will receive
+          if (received8 == MY_TXADR) {TransmittNow();}  // call for transmitt - try to send some data
+          if (received8 == MY_ACKADR) {TransmittAck();} // call for acknowledge - send ACK back
+        } else {
+          if (RCVING) {
+            RXBUFF[RX_LEN++] = received8;   // add data to buffer
+            RX_XOR ^= received8;          // add to XOR
+            if (((RXBUFF[0] & 0x0F) + 2) == RX_LEN) {     // received all expected?
+              RCVING = false;
+              if (RX_XOR == 0) {NEW_MSG = true;}          // XOR is OK for us
+            }
+          }
+        }
+    }
+}
 
-    /*TIM_TimeBaseInitTypeDef timerConfig;
-    timerConfig.TIM_Prescaler = 24 - 1;
-    timerConfig.TIM_CounterMode = TIM_CounterMode_Up;
-    timerConfig.TIM_Period = 58 - 1;
-    timerConfig.TIM_ClockDivision = TIM_CKD_DIV1;
-    timerConfig.TIM_RepetitionCounter = 0;
+#ifdef __cplusplus
+}
+#endif
 
-    TIM_TimeBaseInit(TIM1, &timerConfig);
-*/
-    myTimer.attachInterrupt(DCCinterrupt);     //Interrupt 
-    myTimer.resume();
+void ReceiveThis() {
+  RCVING = true;    // time to receive this message
+  RX_XOR = 0;       // prepare XOR for this message
+}
+
+void TransmittAck() {
+  RCVING = true;    // time to receive this message
+  RX_XOR = 0;       // prepare XOR for this message
+  txBuffer[0] = 0x20; // ACK
+  txBuffer[1] = 0x20; // XOR for ACK
+  startTxDma(2);
+}
+
+void TransmittNow() {
+  if (TXLEN) {
+    for (int i = 0; i < TXLEN; i++) {txBuffer[i]=TXBUFF[i];}
+    startTxDma(TXLEN);
+    TXLEN = 0;
+  }
+}
+
+
+
+
+static constexpr uint32_t BAUD_RATE = 62500;
+//static constexpr uint32_t BAUD_RATE = 57600;
+
+void uartCustomInit()
+{
+    GPIO_InitTypeDef gpio = {};
+    USART_InitTypeDef uart = {};
+
+    RCC_APB2PeriphClockCmd(
+        RCC_APB2Periph_GPIOD |
+        RCC_APB2Periph_USART1, ENABLE);
+
+    RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
+
+    // USART1 default pins: PD5 = TX, PD6 = RX.
+    // Verify the pin mapping for your package/board.
+    gpio.GPIO_Pin = GPIO_Pin_5;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio.GPIO_Mode = GPIO_Mode_AF_PP;
+    GPIO_Init(GPIOD, &gpio);
+
+    gpio.GPIO_Pin = GPIO_Pin_6;
+    gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
+    GPIO_Init(GPIOD, &gpio);
+
+    uart.USART_BaudRate = BAUD_RATE;
+    uart.USART_WordLength = USART_WordLength_9b;
+    uart.USART_StopBits = USART_StopBits_1;
+    uart.USART_Parity = USART_Parity_No;
+    uart.USART_HardwareFlowControl =
+        USART_HardwareFlowControl_None;
+    uart.USART_Mode = USART_Mode_Tx | USART_Mode_Rx;
+
+    USART_Init(USART1, &uart);
+
+    // RX interrupt enable
+    USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
+    USART_ITConfig(USART1, USART_IT_ERR, ENABLE);
+    //USART_ITConfig(USART1, USART_IT_RXNE | USART_IT_ERR, ENABLE);
+
+    NVIC_EnableIRQ(USART1_IRQn);
+
+    USART_Cmd(USART1, ENABLE);
+}
+
+void startTxDma(uint16_t length)
+{
+    DMA_InitTypeDef dma = {};
+
+    GPIOA->OUTDR = 0x02;        // set RX/TX to TX mode
+    DMA_DeInit(DMA1_Channel4);
+
+    dma.DMA_PeripheralBaseAddr =
+        (uint32_t)&USART1->DATAR;
+    dma.DMA_MemoryBaseAddr = (uint32_t)txBuffer;
+    dma.DMA_DIR = DMA_DIR_PeripheralDST;
+    dma.DMA_BufferSize = length;
+    dma.DMA_PeripheralInc = DMA_PeripheralInc_Disable;
+    dma.DMA_MemoryInc = DMA_MemoryInc_Enable;
+    //dma.DMA_PeripheralDataSize = DMA_PeripheralDataSize_Byte;
+    //dma.DMA_MemoryDataSize = DMA_MemoryDataSize_Byte;
+    dma.DMA_PeripheralDataSize = DMA_PeripheralDataSize_HalfWord;
+    dma.DMA_MemoryDataSize = DMA_MemoryDataSize_HalfWord;
+    dma.DMA_Mode = DMA_Mode_Normal;
+    dma.DMA_Priority = DMA_Priority_High;
+    dma.DMA_M2M = DMA_M2M_Disable;
+
+    DMA_Init(DMA1_Channel4, &dma);
+    USART_DMACmd(USART1, USART_DMAReq_Tx, ENABLE);
+    DMA_Cmd(DMA1_Channel4, ENABLE);
+
+
+    while (DMA_GetFlagStatus(DMA1_FLAG_TC4) == RESET)
+    {
+        // Wait for DMA transmission to complete.
+    }
+
+    DMA_ClearFlag(DMA1_FLAG_TC4);
+    DMA_Cmd(DMA1_Channel4, DISABLE);
+    USART_DMACmd(USART1, USART_DMAReq_Tx, DISABLE);
+
+    // DMA completion means the last byte reached the USART
+    // data register, not necessarily the TX pin.
+    while (USART_GetFlagStatus(USART1, USART_FLAG_TC) == RESET)
+    {
+    }
+
+    GPIOA->OUTDR = 0x00;        // set RX/TX back to RX mode
 
 }
 
@@ -181,7 +319,6 @@ void InitTimer2()
     // Start TIM2
     TIM_Cmd(TIM2, ENABLE);
 }
-
 void InitADCContinuous()
 {
     GPIO_InitTypeDef GPIO_InitStructure = {0};
@@ -249,8 +386,9 @@ void setup()
     InitPins();     // Setup pins for keyboard matrix
     InitADCContinuous();    // setup PA2 as analog input in continuous read mode
     InitTimer2();   // Enable timer 2 for keyboard matrix read
-    TIM1_Init();    // Enable Timer 1 for DCC
-    Serial.begin(115200);
+    uartCustomInit(); // Enable UART
+    //TIM1_Init();    // Enable Timer 1 for DCC
+    //Serial.begin(115200);
 }
 
 uint8_t NewPortC = 0; // no data for port C
@@ -305,82 +443,26 @@ void DoKeyboard()
 }
 
 void Press(uint16_t Address) {
-  Serial.print("press: ");
-  Serial.println(Address);
+  if (Address<32) {
+    Address += AccessotyOffset;
+    while (TXLEN!=0) {}
+    TXBUFF[0] = 0x52;   // Accessory Decoder operation request
+    TXBUFF[1] = Address >> 3;   // AAAAAAAA - address high
+    TXBUFF[2] = 0x88 | (Address & 7);   // 1000DAAd D=1 adtivate, AA address Low, d = direction
+    TXBUFF[3] = 0x52 ^ TXBUFF[1] ^ TXBUFF[2];   // XOR
+    TXLEN = 4;
+  }
 }
 
 void Release(uint16_t Address) {
-  Serial.print("release: ");
-  Serial.println(Address);
-}
-
-void DCCinterrupt(void)     // interrupt routine used for DCC packet creation
-{
-  GPIOA->OUTDR = DCCPulsePol;   // pulse polarity can be used directly as DCC output is on bit 1
-  if (DCCbitZero) {
-    DCCbitZero = false;         // for bits with value 0 just skip one change
-  } else {
-    if (DCCPulsePol & 0x02) {
-      // first half - calculate
-      switch (DCCIntState) {
-        case 0:
-          // DCCUpdateCustomPacket
-          if (DCCsendLength) {
-            DCCcurrentPacketLength = DCCsendLength & 7; // should be 3 or 4 only
-            DCCcurrent.Packet = DCCSend.Packet;
-            DCCsendLength = 0;
-          } else {
-            // create NOP (FF 00 FF)
-            DCCcurrentPacketLength = 3;
-            DCCcurrent.DCCbytes[0] = 0xFF;
-            DCCcurrent.DCCbytes[1] = 0x00;
-            DCCcurrent.DCCbytes[2] = 0xFF;
-          }
-          DCCIntState++;
-          DCCcurrentCount = 20;       // 20 bytes preamble
-          DCCcurrentPtr = 0;          // pointer to first byte
-          break;
-        case 1:
-          // DCCPreambleStep
-          if (--DCCcurrentCount == 0) {DCCIntState++;} // just count preamble bits
-          break;
-        case 2:
-          // DCCByteInitStep
-          DCCcurrentCount = 8;    // 8 bits per byte
-          DCCIntState++;          // next state
-          DCCbitZero = true;      // this bit is zero
-          DCCbitZero2 = true;    // both half
-          break;
-        case 3:
-          // DCCByteBitStep
-          if (0 == (DCCcurrent.DCCbytes[DCCcurrentPtr] & 0x80)) { // check next bit value
-            DCCbitZero = true;      // this bit is zero
-            DCCbitZero2 = true;    // both half
-          }
-          DCCcurrent.DCCbytes[DCCcurrentPtr] = DCCcurrent.DCCbytes[DCCcurrentPtr] << 1;
-          DCCcurrentCount--;
-          if (DCCcurrentCount == 0) {
-            //DCCcurrentCount = 8;    // 8 bits per byte
-            DCCcurrentPtr++;
-            //DCCcurrentPacketLength--;
-            if (DCCcurrentPtr < DCCcurrentPacketLength) {
-              DCCIntState--;  // some bytes remain
-            } else {
-              DCCIntState = 0;  // all done
-            }
-          }
-          break;
-        /*case 4:
-          // DCCEndPacket
-          DCCIntState = 0;      // reset state, this one will transmit "1" at the end of packet
-          break;*/
-      }
-    } else {
-      // second half - re-cycle
-      DCCbitZero = DCCbitZero2;  // Value for 2nd half
-      DCCbitZero2 = false;       // Remove the flag
-    }
-    DCCPulsePol ^= 0xFF;
+  if (Address<32) {
+    Address += AccessotyOffset;
+    while (TXLEN!=0) {}
+    TXBUFF[0] = 0x52;   // Accessory Decoder operation request
+    TXBUFF[1] = Address >> 3;   // AAAAAAAA - address high
+    TXBUFF[2] = 0x80 | (Address & 7);   // 1000DAAd D=1 adtivate, AA address Low, d = direction
+    TXBUFF[3] = 0x52 ^ TXBUFF[1] ^ TXBUFF[2];   // XOR
+    TXLEN = 4;
   }
 }
 
@@ -390,70 +472,33 @@ static inline uint8_t ADC_Read7()
     return (uint8_t)(ADC1->RDATAR >> 3);    // in reality receive 10 bit value, but we do not need...
 }
 
-void SendNOP()
-{
-    DCCSend.DCCbytes[0] = 0xFF;   // NOP packet is FF 00 FF
-    DCCSend.DCCbytes[1] = 0x00;
-    DCCSend.DCCbytes[2] = 0xFF;
-    DCCsendLength = 3;
+// Decode
+// 0x61 0x01 - normal operation resumed
+// 0x61 0x00 - track power off
+// 0x61 0x02 - service mode entry
+// 0x61 0x80 - transfer error
+// 0x61 0x81 - command station busy
+// 0x61 0x82 - instruction not supported
+// 0x81 0x00 - emergancy stop
+// 0x40+N ...- feedback broadcast
+// 0x63 0x21 O+U ID - software version
+// 0x42 AA ITNZ - accessory decoder information
+
+// Request
+// 0x21 0x21 - CS software version request
+// 0x21 0x24 - CS status request
+// 0x42 AA 0x80+N - Accessory decoder information request
+// 0x52 AA 80+DBBD - accessory decoder operation request
+// 0xE4 0x13 AH AL RV - locomotive speed and direction RV = RVVVVVVV R=dir VVVVVVV=speed
+// 0xE4 0x20 AH AL Group1 - Functions group 1 Group1 = 000F FFFF = 000 F0 F4 F3 F2 F1
+
+
+void Decode() {
+  NEW_MSG = false;
+  // empty for now
 }
 
-void AddNewPacket()
-{
-  //Serial.println(DCCPacketState);
-  // 0 - speed, 1 - nop, 2 - dirf, 3 - nop, 4 - turnouts + nop
-        switch (DCCPacketState) {
-        case 0:
-          DCCSend.DCCbytes[0] = FixedLocoAddr;  // loco address
-          DCCSend.DCCbytes[1] = 0x3F;           // 128 speed steps control
-          DCCSend.DCCbytes[2] = ADC_Read7();    // read speed
-          if (DCCSend.DCCbytes[2] == 1) {DCCSend.DCCbytes[2] = 0;}  // eliminate emergency stop
-          if (KeyStat[32]) {DCCSend.DCCbytes[2] |= 0x80;} // add direction
-          DCCSend.DCCbytes[3] = DCCSend.DCCbytes[0] ^ DCCSend.DCCbytes[1] ^ DCCSend.DCCbytes[2];
-          DCCsendLength = 4;
-          DCCPacketState++;
-          break;
-        case 1:
-          SendNOP();
-          DCCPacketState++;
-          break;
-        case 2:
-          DCCSend.DCCbytes[0] = FixedLocoAddr;  // loco address
-          DCCSend.DCCbytes[1] = 0x80;           // Function group one 100L4321
-          if (KeyStat[33]) {DCCSend.DCCbytes[1] |= 0x10;} // add lights
-          if (KeyStat[34]) {DCCSend.DCCbytes[1] |= 0x01;} // add F1
-          if (KeyStat[35]) {DCCSend.DCCbytes[1] |= 0x02;} // add F2
-          DCCSend.DCCbytes[2] = DCCSend.DCCbytes[0] ^ DCCSend.DCCbytes[1];
-          DCCsendLength = 3;
-          DCCPacketState++;
-          break;
-        case 3:
-          SendNOP();
-          DCCPacketState++;
-          break;
-        case 4:
-          while ((DCCPacketCount < 32) && (!KeyStat[DCCPacketCount])) {   // chack we have pressed button
-            DCCPacketCount++;           // try to find pressed button
-          } 
-          if (DCCPacketCount < 32) {    // any pressed key available?
-            // 10AAAAAA 1aaaDAAR EEEEEEEE  - accessory decoder packet (a = inverted A)
-            //   765432  A98 10            - bit levels (A = 10)
-            // we have levels only 0 to 3 + one bit for output pair
-            uint16_t OutputNo = AccessotyOffset + DCCPacketCount;
-            DCCSend.DCCbytes[0] = 0x80 | (OutputNo >> 3);   // 100000AA - up to 10AAAAAA
-            DCCSend.DCCbytes[1] = 0xF8 | (OutputNo & 7);   // 11111AAR
-            DCCSend.DCCbytes[2] = DCCSend.DCCbytes[0] ^ DCCSend.DCCbytes[1];
-            DCCsendLength = 3;
-            DCCPacketCount++;
-          } else {
-            SendNOP();
-            DCCPacketCount = 0;         // reset counter
-            //DCCPacketState++;           // next state
-            DCCPacketState=0;
-            break;
-          }
-        }
-}
+unsigned long myTime = 0;
 
 void loop()
 {
@@ -465,9 +510,37 @@ void loop()
         // Process keyboard
         DoKeyboard();
     }
-    if (!DCCsendLength)     // packet buffer is empty
+    if (NEW_MSG)     // received packet
     {
       // time to add new packet to queue
-      AddNewPacket();
+      Decode();
+    }
+    uint8_t NewSpD = ADC_Read7();   // read speed
+    if (NewSpD == 1) {NewSpD=0;}    // eliminate emergency stop
+    if (KeyStat[32]) {NewSpD |= 0x80;} // add direction
+    if ((NewSpD != LastSpD) && ((millis() - myTime) > 1000) && (TXLEN==0)) {
+      TXBUFF[0] = 0xE4;   // locomotive
+      TXBUFF[1] = 0x13;   // speed & direction 128 steps
+      TXBUFF[2] = 0x00;   // AH
+      TXBUFF[3] = FixedLocoAddr;   // AL
+      TXBUFF[4] = NewSpD;   // RV
+      TXBUFF[5] = 0xE4 ^ 0x13 ^ 0x00 ^ FixedLocoAddr ^ NewSpD;   // XOR
+      TXLEN = 6;
+      LastSpD = NewSpD;
+      myTime = millis();
+    }
+    NewSpD = 0;   // recycle speed as functions
+    if (KeyStat[33]) {NewSpD |= 0x10;} // add lights
+    if (KeyStat[34]) {NewSpD |= 0x01;} // add F1
+    if (KeyStat[35]) {NewSpD |= 0x02;} // add F2
+    if ((NewSpD != LastFnc) && (TXLEN == 0)) {
+      TXBUFF[0] = 0xE4;   // locomotive
+      TXBUFF[1] = 0x20;   // Functions Group 1
+      TXBUFF[2] = 0x00;   // AH
+      TXBUFF[3] = FixedLocoAddr;   // AL
+      TXBUFF[4] = NewSpD;   // FF
+      TXBUFF[5] = 0xE4 ^ 0x20 ^ 0x00 ^ FixedLocoAddr ^ NewSpD;   // XOR
+      TXLEN = 6;
+      LastFnc = NewSpD;
     }
 }
