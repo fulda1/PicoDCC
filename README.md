@@ -16,6 +16,9 @@ _Note:_ XpressNet version not finished yet. Just "button" version as beta.
 
 Direct DCC version is called "PicoDCC", XpressNet version is called "PicoTCO"
 
+Example, how to connect PicoDCC to track. For more details see [hardware](https://github.com/fulda1/PicoDCC/tree/main/hardware) section
+![PicoTCO](/hardware/Connection_example.jpg "PicoTCO photo")
+
 PicoDCC soldered as DCC command station:
 ![PicoDCC](/hardware/PicoDCC.jpg "PicoDCC photo")
 
