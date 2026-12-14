@@ -505,7 +505,7 @@ void Decode() {
         if ((RXBUFF[2 + i] & 0x10) != 0) {Address += 2;} // upper nibble
         Address -= AccessotyOffset;
         if (Address < 31) {
-          TurnoutStat[Address] = (RXBUFF[2 + i] & 0x02) == 0;    // lower address
+          TurnoutStat[Address] = (RXBUFF[2 + i] & 0x01) == 0;    // lower address
           TurnoutStat[Address+1] = (RXBUFF[2 + i] & 0x04) == 0;  // upper address
         }
       }
