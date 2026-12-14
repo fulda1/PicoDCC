@@ -13,6 +13,7 @@ You solder main part + DCC part, you skip IC4, R21, R22, R23 and J2. You can dec
 ## XpressNet version (PicoTCO)
 You solder main part + XpressNet part, you skip IC5, R1, R2, J1, X1 and **X4** _(I forget X4 soldered, but it make no sense, device is powered from XpressNet)_.<br/>
 _Note:_ about resistors R21, R22 and R23. They are used only when you have low quality MAX485 equivalent. I'm not soldering them as I'm using original one.
+[Details about PicoTCO hardware](PicoTCO_hw.md)
 
 Direct DCC version is called "PicoDCC", XpressNet version is called "PicoTCO"
 
