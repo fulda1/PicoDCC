@@ -8,6 +8,7 @@ _Note:_ capacitors C10 to C15. Some users like them, I'm not big friend of capac
 
 ## Direct DCC version (PicoDCC)
 You solder main part + DCC part, you skip IC4, R21, R22, R23 and J2. You can decide, you will use X1 or J1 as output. **Not** recommended to use both.
+[Details about PicoDCC hardware](PicoDCC_hw.md)
 
 ## XpressNet version (PicoTCO)
 You solder main part + XpressNet part, you skip IC5, R1, R2, J1, X1 and **X4** _(I forget X4 soldered, but it make no sense, device is powered from XpressNet)_.<br/>
