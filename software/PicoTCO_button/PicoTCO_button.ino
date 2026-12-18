@@ -80,6 +80,8 @@ PD0 - Reset
 #define DCC_PIN PA1
 #define POT_IN_PIN PA2
 
+#define XNET_ADDRESS 5
+
 // call bytes:      (P = parity, number of 1 is even / paired)
 // Normal inquiry   P10AAAAA (throttle can transmitt data when see it)                    | 11000101 = address 5 | 1 = 01000001 | 2 = 01000010 | 3 = 11000011
 // Request ack      P00AAAAA (throttle must reply with ACK message -> 00100000 00100000)  | 00000101 = address 5 | 1 = 10000001 | 2 = 10000010 | 3 = 00000011
@@ -88,9 +90,9 @@ PD0 - Reset
 // Accessory bcast  P0100000 (10100000 - followed by info about outputs change)
 #define BROADCAST 0b01100000
 #define ACCBCAST  0b10100000
-#define MY_ADR    0b01100101
-#define MY_TXADR  0b11000101
-#define MY_ACKADR 0b00000101
+#define MY_ADR    (0b01100000 | XNET_ADDRESS | ((__builtin_parity(XNET_ADDRESS) ^ 0) << 7))
+#define MY_TXADR  (0b01000000 | XNET_ADDRESS | ((__builtin_parity(XNET_ADDRESS) ^ 1) << 7))
+#define MY_ACKADR (0b00000000 | XNET_ADDRESS | ((__builtin_parity(XNET_ADDRESS) ^ 0) << 7))
 
 uint8_t KeyCount[36]; // counter for debounce of each key
 bool KeyStat[36];     // actual key status (true = pressed)
